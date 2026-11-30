@@ -20,6 +20,16 @@ from tkinter import filedialog, messagebox, ttk
 
 import mavlog_core as core
 
+# ---- use the operating system's certificate store for HTTPS (map tiles) ------
+# requests/urllib3 normally trust only certifi's bundle. On Windows machines behind an
+# SSL-inspecting proxy or antivirus "web shield", that makes every tile download fail
+# silently. truststore makes Python trust the same roots Windows/macOS already trust.
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
 # ---- optional extras (the app still works without them) -------------------
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -154,6 +164,7 @@ class App:
         self.cancel_flag = False
         self.play_job = None
         self.map_marker = None
+        self.tile_error = None
         self.track_idx_for_slider = []
 
         root.title(f"{core.APP_NAME}")
@@ -345,6 +356,33 @@ class App:
     def set_tiles(self):
         if self.map:
             self.map.set_tile_server(TILES[self.tile_var.get()], max_zoom=19)
+            self.probe_tiles()
+
+    def probe_tiles(self):
+        """tkintermapview swallows every download error and just shows grey tiles.
+        Fetch one tile ourselves so a network/SSL/proxy problem is reported, not hidden."""
+        import requests
+        url = TILES[self.tile_var.get()].replace("{z}", "1").replace("{y}", "0").replace("{x}", "0")
+        ua = getattr(self.map, "user_agent", "MAVLinkLogExplorer")
+
+        def run():
+            try:
+                r = requests.get(url, timeout=10, headers={"User-Agent": ua})
+                r.raise_for_status()
+                if not r.headers.get("Content-Type", "").startswith("image"):
+                    raise ValueError(f"server returned {r.headers.get('Content-Type', 'no content type')}, not an image")
+                err = None
+            except Exception as e:  # noqa: BLE001
+                msg = str(e)
+                if "Caused by " in msg:  # requests buries the real reason (SSL, proxy, DNS) at the end
+                    msg = msg[msg.rfind("Caused by ") + 10:]
+                err = f"{type(e).__name__}: {msg[:200]}"
+            self.q.put(("mapinfo", err))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _show_tile_status(self):
+        if self.tile_error:
+            self.map_info.configure(text=f"Map imagery not loading ({self.tile_error}). Track and markers are still correct.")
 
     def draw_map(self):
         if not self.map or not self.a:
@@ -380,6 +418,7 @@ class App:
         self.slider.set(0)
         self._on_slider(0)
         self.map_info.configure(text=f"{len(a.track):,} positions from {a.track_source} · imagery © Esri")
+        self._show_tile_status()
         self._map_needs_fit = True
         if self.nb.select() == str(self.tab_map):
             self.root.after(150, self.fit_map)
@@ -923,6 +962,12 @@ class App:
             while True:
                 item = self.q.get_nowait()
                 kind = item[0]
+                if kind == "mapinfo":
+                    self.tile_error = item[1]
+                    if self.tile_error:
+                        print(f"Map tile check failed: {self.tile_error}", file=sys.stderr)
+                    self._show_tile_status()
+                    continue
                 if kind == "progress":
                     _, stage, frac = item
                     if str(self.prog.cget("mode")) != "determinate":

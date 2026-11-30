@@ -8,7 +8,7 @@ binaries = []
 hiddenimports = [
     "pymavlink.dialects.v20.ardupilotmega", "pymavlink.dialects.v20.common", "pymavlink.dialects.v20.minimal",
     "pymavlink.dialects.v10.ardupilotmega", "pymavlink.dialects.v10.common",
-    "pymavlink.DFReader", "pymavlink.mavutil", "matplotlib.backends.backend_tkagg", "PIL._tkinter_finder",
+    "pymavlink.DFReader", "pymavlink.mavutil", "matplotlib.backends.backend_tkagg", "PIL._tkinter_finder", "truststore",
 ]
 for pkg in ("tkinterdnd2", "tkintermapview", "sv_ttk"):
     d, b, h = collect_all(pkg)
